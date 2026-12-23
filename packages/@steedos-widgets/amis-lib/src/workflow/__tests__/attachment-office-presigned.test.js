@@ -140,3 +140,84 @@ describe('previewAttachment office preview', () => {
     expect(officeWindow.close).toHaveBeenCalled();
   });
 });
+
+describe('previewAttachment collectionName', () => {
+  const FILES_COLLECTION = 'cfs.files.filerecord';
+  const fieldFile = (name) => ({
+    _id: 'file-2',
+    collectionName: FILES_COLLECTION,
+    original: { name }
+  });
+  const getDrawerProps = () => SteedosUI.Drawer.mock.calls[0][0];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    global.Builder = { settings: {} };
+    global.SteedosUI = { Drawer: jest.fn() };
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete global.Builder;
+    delete global.SteedosUI;
+    delete window.customPreviewAttachment;
+  });
+
+  test('declares collectionName support for form file fields', () => {
+    expect(window.previewAttachment.supportsCollectionName).toBe(true);
+  });
+
+  test('previews and downloads from the given collection', () => {
+    window.previewAttachment(fieldFile('a.pdf'));
+
+    const { children, extra } = getDrawerProps();
+    expect(children.props.children.props.src).toBe(
+      window.location.origin + '/api/v6/files/cfs.files.filerecord/file-2/a.pdf'
+    );
+    expect(extra.props.href).toBe(
+      window.location.origin
+        + '/api/v6/files/download/cfs.files.filerecord/file-2/a.pdf?download=true'
+    );
+  });
+
+  test('keeps using the attachment collection by default', () => {
+    window.previewAttachment({ _id: 'file-1', original: { name: 'a.pdf' } });
+
+    const { children, extra } = getDrawerProps();
+    expect(children.props.children.props.src).toContain('/api/v6/files/cfs.instances.filerecord/file-1/');
+    expect(extra.props.href).toContain('/api/v6/files/download/cfs.instances.filerecord/file-1/');
+  });
+
+  test('requests the presigned url from the given collection', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ urls: [SIGNED_URL] });
+
+    await getAttachmentOfficePreviewUrl(fieldFile('a.docx'), OFFICE_VIEWER_URL, fetcher);
+
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v6/files/cfs.files.filerecord/presigned-urls');
+  });
+
+  test('skips custom hooks that do not support other collections', () => {
+    window.customPreviewAttachment = jest.fn();
+
+    window.previewAttachment(fieldFile('a.pdf'));
+    expect(window.customPreviewAttachment).not.toHaveBeenCalled();
+    expect(SteedosUI.Drawer).toHaveBeenCalledTimes(1);
+
+    const attachment = { _id: 'file-1', original: { name: 'a.pdf' } };
+    window.previewAttachment(attachment);
+    expect(window.customPreviewAttachment).toHaveBeenCalledWith(attachment);
+    expect(SteedosUI.Drawer).toHaveBeenCalledTimes(1);
+  });
+
+  test('hands other collections to custom hooks that opt in', () => {
+    window.customPreviewAttachment = jest.fn();
+    window.customPreviewAttachment.supportsCollectionName = true;
+    const file = fieldFile('a.pdf');
+
+    window.previewAttachment(file);
+
+    expect(window.customPreviewAttachment).toHaveBeenCalledWith(file);
+    expect(SteedosUI.Drawer).not.toHaveBeenCalled();
+  });
+});
