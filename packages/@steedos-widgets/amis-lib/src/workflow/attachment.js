@@ -333,11 +333,20 @@ const AmisOfficeViewer = ({ src, mode = 'excel' }) => {
     });
 };
 
+const INSTANCE_ATTACHMENT_COLLECTION = 'cfs.instances.filerecord';
+
+// 预览默认针对审批单附件；审批单表单里的文件字段存在 cfs.files.filerecord，
+// 由调用方通过 file.collectionName 指定。放在 file 上而不是单独传参，
+// 是因为 customPreviewAttachment 钩子回调平台预览时只会透传 file。
+const getAttachmentCollectionName = (file) => (
+    file.collectionName || INSTANCE_ATTACHMENT_COLLECTION
+);
+
 // 外部 Office 预览服务（如 kkFileView）在服务端拉取附件时不带 Cookie，
 // 下载接口也不支持 query token 鉴权，直接把用户长期 authToken 拼进 URL
 // 还会把令牌泄露给第三方预览服务，所以先通过 presigned-urls 换取临时下载地址。
 export const getAttachmentOfficePreviewUrl = async (file, officeViewerUrl, fetcher = fetchAPI) => {
-    const result = await fetcher('/api/v6/files/cfs.instances.filerecord/presigned-urls', {
+    const result = await fetcher(`/api/v6/files/${getAttachmentCollectionName(file)}/presigned-urls`, {
         method: 'POST',
         body: JSON.stringify({ records: [file._id] })
     });
@@ -353,8 +362,14 @@ window.previewAttachment = function(file) {
     console.log("previewAttachment", file);
   const isMobile = window.innerWidth < 768;
 
-    // 优先调用自定义预览函数
-    if (window.customPreviewAttachment) {
+    const collectionName = getAttachmentCollectionName(file);
+
+    // 优先调用自定义预览函数。
+    // 已有的项目钩子多半写死了附件集合，拿到其他集合的文件会 404，
+    // 所以非附件集合只交给声明了 supportsCollectionName 的钩子。
+    if (window.customPreviewAttachment
+        && (collectionName === INSTANCE_ATTACHMENT_COLLECTION
+            || window.customPreviewAttachment.supportsCollectionName)) {
         window.customPreviewAttachment(file);
         return;
     }
@@ -364,8 +379,8 @@ window.previewAttachment = function(file) {
     let previewContent = null;
     // 构建完整 URL
     const encodedFileName = encodeURIComponent(fileName);
-    let fileUrl = window.location.origin + `/api/v6/files/cfs.instances.filerecord/${file._id}/${encodedFileName}`;
-    let downloadUrl = window.location.origin + `/api/v6/files/download/cfs.instances.filerecord/${file._id}/${encodedFileName}`;
+    let fileUrl = window.location.origin + `/api/v6/files/${collectionName}/${file._id}/${encodedFileName}`;
+    let downloadUrl = window.location.origin + `/api/v6/files/download/${collectionName}/${file._id}/${encodedFileName}`;
 
     const openPreviewDrawer = function (content) {
         const previewWrapper = React.createElement('div', {
@@ -482,6 +497,8 @@ window.previewAttachment = function(file) {
 
     openPreviewDrawer(previewContent);
 };
+// 供 workflow-form-v2 判断当前 widgets 版本能否预览非附件集合的文件，旧版本没有该标记
+window.previewAttachment.supportsCollectionName = true;
 
 export function allowAddAttachmentVersion({ instance, current, currentStep, isCC, ccStep, box }) {
   if (!instance || instance.state === "completed") return false;
